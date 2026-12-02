@@ -463,6 +463,121 @@ describe("ConfirmPaymentModal", () => {
     })
   })
 
+  describe("Top-ups in error", () => {
+    // As an administrator opens it from the list of top-ups in error
+    const mountInError = (topUp: Record<string, any> = {}) =>
+      mountModal({
+        type: "topUpsInError",
+        transaction: {
+          ...creditRequest,
+          paid: true,
+          isInError: true,
+          errorMessage: "The Odoo wallet has no wallet in currency LEM.",
+          canRetry: true,
+          requester: { id: "other", name: "Payer" },
+          ...topUp,
+        },
+      })
+
+    it("shows the reason of the error and offers to retry", () => {
+      const { wrapper, names, buttons } = mountInError()
+      expect(wrapper.get(".custom-card-title").text()).toBe("Top-up in error")
+      expect(wrapper.get("p.amount").text()).toBe("Requested 12.50 LEM")
+      expect(names()).toEqual(["Payer", "Recipient"])
+      expect(wrapper.get(".top-up-error").text()).toContain(
+        "Reason of the error"
+      )
+      expect(wrapper.get(".top-up-error-reason").text()).toBe(
+        "The Odoo wallet has no wallet in currency LEM."
+      )
+      expect(wrapper.get(".top-up-error").text()).not.toContain(
+        "cannot be retried"
+      )
+      expect(buttons()).toEqual(["Retry", "Ok"])
+    })
+
+    it("explains a failure that cannot be retried and offers no retry", () => {
+      const { wrapper, buttons } = mountInError({
+        errorMessage: "Failed transfer on behalf transaction: timed out",
+        canRetry: false,
+      })
+      expect(wrapper.get(".top-up-error-reason").text()).toBe(
+        "Failed transfer on behalf transaction: timed out"
+      )
+      expect(wrapper.get(".top-up-error").text()).toContain(
+        "cannot be retried from here"
+      )
+      expect(buttons()).toEqual(["Ok"])
+    })
+
+    it("tells when no reason was recorded", () => {
+      const { wrapper } = mountInError({ errorMessage: null })
+      expect(wrapper.get(".top-up-error-reason").text()).toBe(
+        "No reason was recorded"
+      )
+    })
+
+    it("shows no reason nor retry for a top-up waiting for approval", () => {
+      const { wrapper, buttons } = mountModal({
+        type: "topUpsPendingForApproval",
+        transaction: { ...creditRequest, paid: true, canRetry: true },
+      })
+      expect(wrapper.find(".top-up-error").exists()).toBe(false)
+      expect(buttons()).toEqual(["Approve", "Ok"])
+    })
+
+    it.each([
+      {
+        outcome: "credited",
+        retried: null,
+        message: "The top-up request of Recipient of 12.50 LEM was credited",
+      },
+      {
+        outcome: "waiting for approval again",
+        retried: { isInError: false },
+        message: "The top-up request of Recipient is waiting for approval again",
+      },
+    ])("retries, tells it is $outcome, refreshes and closes", async (scenario) => {
+      const retry = vi.fn().mockResolvedValue(scenario.retried)
+      const { vm, modal, msg, refreshTransaction, refreshAccounts } =
+        mountInError({ retry })
+      await vm.handleRetry()
+      expect(retry).toHaveBeenCalledOnce()
+      expect(msg.success).toHaveBeenCalledWith(scenario.message)
+      expect(msg.error).not.toHaveBeenCalled()
+      expect(refreshTransaction).toHaveBeenCalledOnce()
+      expect(refreshAccounts).toHaveBeenCalledWith(true)
+      expect(modal.close).toHaveBeenCalledOnce()
+    })
+
+    it("tells the new reason of a retry that failed again", async () => {
+      const retry = vi
+        .fn()
+        .mockResolvedValue({ isInError: true, errorMessage: "No gas" })
+      const { vm, modal, msg, refreshTransaction } = mountInError({ retry })
+      await vm.handleRetry()
+      expect(msg.error).toHaveBeenCalledWith(
+        "The top-up request of Recipient failed again: No gas"
+      )
+      expect(msg.success).not.toHaveBeenCalled()
+      // The list shows it with its new reason
+      expect(refreshTransaction).toHaveBeenCalledOnce()
+      expect(modal.close).toHaveBeenCalledOnce()
+    })
+
+    it("reports a refused retry without closing", async () => {
+      const error = new Error("Server unavailable")
+      const retry = vi.fn().mockRejectedValue(error)
+      const { vm, modal, msg } = mountInError({ retry })
+      await expect(vm.handleRetry()).rejects.toThrow(error)
+      expect(msg.error).toHaveBeenCalledWith(
+        "An issue occurred upon the retry of the top-up request of Recipient"
+      )
+      expect(modal.close).not.toHaveBeenCalled()
+      expect(msg.success).not.toHaveBeenCalled()
+    })
+  })
+
   describe("Top-up actions", () => {
     it("cancels a request, refreshes transactions and balances, then closes", async () => {
       const cancel = vi.fn().mockResolvedValue(undefined)

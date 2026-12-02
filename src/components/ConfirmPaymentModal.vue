@@ -32,7 +32,11 @@
 
           <!-- Icon -->
           <div class="confirm-icon-container" :class="{ 'mb-2': isTopUp }">
-            <fa-icon :icon="icon" class="confirm-icon fa-thin" />
+            <fa-icon
+              :icon="icon"
+              class="confirm-icon fa-thin"
+              :class="{ 'has-text-danger': isTopUpInError }"
+            />
           </div>
 
           <!-- Amount display: v-html required because translations may
@@ -95,6 +99,31 @@
             <h2 class="frame3-sub-title">
               {{ topUpStatusMessage }}
             </h2>
+          </div>
+
+          <!-- Reason of a failed top-up, for the administrators -->
+          <div
+            v-if="isTopUpInError"
+            class="
+              top-up-error
+              mt-3
+              mb-3
+              is-size-5
+              notification
+              is-danger is-light
+            "
+          >
+            <p class="has-text-weight-bold">
+              {{ $gettext("Reason of the error") }}
+            </p>
+            <p class="top-up-error-reason">{{ topUpErrorReason }}</p>
+            <p v-if="!showRetryButton" class="mt-3">
+              {{
+                $gettext(
+                  "This top-up request cannot be retried from here: its transfer may already have been sent. Please check the wallet of the user before any new attempt"
+                )
+              }}
+            </p>
           </div>
 
           <!-- Reconversion status indicator -->
@@ -174,6 +203,13 @@
           v-if="showApproveButton"
         >
           <span>{{ $gettext("Approve") }}</span>
+        </button>
+        <button
+          class="button custom-button-modal has-text-weight-medium"
+          @click="handleRetry"
+          v-if="showRetryButton"
+        >
+          <span>{{ $gettext("Retry") }}</span>
         </button>
         <button
           class="button custom-button-modal has-text-weight-medium"
@@ -283,6 +319,14 @@
       isPendingApproval() {
         return this.type === "topUpsPendingForApproval"
       },
+      /** A paid top-up whose credit failed, opened by an administrator. */
+      isTopUpInError(): boolean {
+        return this.type === "topUpsInError"
+      },
+      /** A top-up of somebody, opened from the administration lists. */
+      isAdminTopUp(): boolean {
+        return this.isPendingApproval || this.isTopUpInError
+      },
 
       // ─── Derived Display Properties ───
       modalTitle() {
@@ -292,6 +336,7 @@
           topup: this.$gettext("Top-up details"),
           reconversion: this.$gettext("Reconversion details"),
           topUpsPendingForApproval: this.$gettext("Top-up request"),
+          topUpsInError: this.$gettext("Top-up request"),
         }
         return titles[this.type] || ""
       },
@@ -312,10 +357,12 @@
             }),
           topUpsPendingForApproval: () =>
             this.$gettext("Pending top-up requested"),
+          topUpsInError: () => this.$gettext("Top-up in error"),
         }
         return titles[this.type]?.() || ""
       },
       icon() {
+        if (this.isTopUpInError) return "triangle-exclamation"
         return this.isTopUp || this.isPendingApproval
           ? "plus-circle"
           : "fa-check"
@@ -340,7 +387,7 @@
         // CreditRequest has a cancel method, including before it is paid.
         // Completed top-up transactions from history do not.
         return (
-          (this.isTopUp || this.isPendingApproval) &&
+          (this.isTopUp || this.isAdminTopUp) &&
           this.transactions[0].cancel !== undefined
         )
       },
@@ -363,6 +410,11 @@
         if (this.isPendingApproval) {
           return this.$gettext(
             "This top-up request has been paid by the user and is waiting for approval"
+          )
+        }
+        if (this.isTopUpInError) {
+          return this.$gettext(
+            "This top-up request has been paid by the user but its credit failed"
           )
         }
 
@@ -388,7 +440,7 @@
         const requester = this.transactions[0].requester
         return (
           requester !== undefined &&
-          (this.isPendingApproval || requester.id !== this.userProfile.id)
+          (this.isAdminTopUp || requester.id !== this.userProfile.id)
         )
       },
       requesterName() {
@@ -465,13 +517,13 @@
         const recipient = this.transactions[0].related
         // XXXvlab: 2026-03-02 comparison by name is much weaker than by id
         return (
-          (this.isPendingApproval &&
+          (this.isAdminTopUp &&
             (requester === undefined || requester.name !== recipient)) ||
           (!this.isReconversion && !this.transactions[0].isTopUp)
         )
       },
       recipientLabel() {
-        if (this.isPendingApproval) return this.$gettext("for")
+        if (this.isAdminTopUp) return this.$gettext("for")
         return this.transactionTotalAmount < 0
           ? this.$gettext("to")
           : this.$gettext("from")
@@ -520,6 +572,17 @@
       },
       showApproveButton() {
         return this.isPendingApproval
+      },
+      /** Reason of the failed credit, as the administrative backend tells it. */
+      topUpErrorReason(): string {
+        return (
+          this.transactions[0].errorMessage ||
+          this.$gettext("No reason was recorded")
+        )
+      },
+      /** Only for a failure the administrative backend accepts to retry. */
+      showRetryButton(): boolean {
+        return this.isTopUpInError && this.transactions[0].canRetry === true
       },
     },
     methods: {
@@ -659,6 +722,61 @@
           await this.closeAndRefresh()
         }
       ),
+      /**
+       * Retry a top-up in error and tell what became of it: credited,
+       * waiting for approval again, or failed again with its reason.
+       */
+      handleRetry: applyDecorators(
+        [debounceMethod, showSpinnerMethod(".modal-card-body")],
+        async function (this: any): Promise<void> {
+          const transaction = this.transactions[0]
+          const name = transaction.related
+          let retried
+          try {
+            retried = await transaction.retry()
+          } catch (err: any) {
+            this.$msg.error(
+              this.$gettext(
+                "An issue occurred upon the retry of the top-up request of %{ name }",
+                { name }
+              )
+            )
+            throw err
+          }
+          if (retried?.isInError) {
+            this.$msg.error(
+              this.$gettext(
+                "The top-up request of %{ name } failed again: %{ reason }",
+                {
+                  name,
+                  reason:
+                    retried.errorMessage ||
+                    this.$gettext("No reason was recorded"),
+                }
+              )
+            )
+          } else if (retried) {
+            this.$msg.success(
+              this.$gettext(
+                "The top-up request of %{ name } is waiting for approval again",
+                { name }
+              )
+            )
+          } else {
+            this.$msg.success(
+              this.$gettext(
+                "The top-up request of %{ name } of %{ amount } %{ currency } was credited",
+                {
+                  name,
+                  amount: transaction.amount,
+                  currency: transaction.currency,
+                }
+              )
+            )
+          }
+          await this.closeAndRefresh()
+        }
+      ),
     },
   })
   export default class ConfirmPaymentModal extends Vue {}
@@ -686,6 +804,10 @@
   }
   .transaction-list-description {
     font-size: 0.9em;
+  }
+  // As the administrative backend recorded it: can be long and technical
+  .top-up-error-reason {
+    overflow-wrap: anywhere;
   }
 
   p.amount.cm span.amount {

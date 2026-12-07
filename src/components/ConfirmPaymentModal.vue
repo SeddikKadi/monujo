@@ -117,6 +117,13 @@
               {{ $gettext("Reason of the error") }}
             </p>
             <p class="top-up-error-reason">{{ topUpErrorReason }}</p>
+            <p v-if="!showRetryButton" class="mt-3">
+              {{
+                $gettext(
+                  "This top-up request cannot be retried from here: its transfer may already have been sent. Please check the wallet of the user before any new attempt"
+                )
+              }}
+            </p>
           </div>
 
           <!-- Reconversion status indicator -->
@@ -196,6 +203,13 @@
           v-if="showApproveButton"
         >
           <span>{{ $gettext("Approve") }}</span>
+        </button>
+        <button
+          class="button custom-button-modal has-text-weight-medium"
+          @click="handleRetry"
+          v-if="showRetryButton"
+        >
+          <span>{{ $gettext("Retry") }}</span>
         </button>
         <button
           class="button custom-button-modal has-text-weight-medium"
@@ -566,6 +580,10 @@
           this.$gettext("No reason was recorded")
         )
       },
+      /** Only for a failure the administrative backend accepts to retry. */
+      showRetryButton(): boolean {
+        return this.isTopUpInError && this.transactions[0].canRetry === true
+      },
     },
     methods: {
       async payTopUpRequest(): Promise<void> {
@@ -701,6 +719,61 @@
               }
             )
           )
+          await this.closeAndRefresh()
+        }
+      ),
+      /**
+       * Retry a top-up in error and tell what became of it: credited,
+       * waiting for approval again, or failed again with its reason.
+       */
+      handleRetry: applyDecorators(
+        [debounceMethod, showSpinnerMethod(".modal-card-body")],
+        async function (this: any): Promise<void> {
+          const transaction = this.transactions[0]
+          const name = transaction.related
+          let retried
+          try {
+            retried = await transaction.retry()
+          } catch (err: any) {
+            this.$msg.error(
+              this.$gettext(
+                "An issue occurred upon the retry of the top-up request of %{ name }",
+                { name }
+              )
+            )
+            throw err
+          }
+          if (retried?.isInError) {
+            this.$msg.error(
+              this.$gettext(
+                "The top-up request of %{ name } failed again: %{ reason }",
+                {
+                  name,
+                  reason:
+                    retried.errorMessage ||
+                    this.$gettext("No reason was recorded"),
+                }
+              )
+            )
+          } else if (retried) {
+            this.$msg.success(
+              this.$gettext(
+                "The top-up request of %{ name } is waiting for approval again",
+                { name }
+              )
+            )
+          } else {
+            this.$msg.success(
+              this.$gettext(
+                "The top-up request of %{ name } of %{ amount } %{ currency } was credited",
+                {
+                  name,
+                  amount: transaction.amount,
+                  currency: transaction.currency,
+                }
+              )
+            )
+          }
           await this.closeAndRefresh()
         }
       ),

@@ -50,6 +50,17 @@ describe("LangPrefs", () => {
     expect(items).toEqual(["English (US)", "Français (France)", "Esperanto"])
   })
 
+  it("shows the flag of each language, when it has one", async () => {
+    const { wrapper } = await renderLangPrefs("fr-FR")
+
+    const dropdown = wrapper.get(".dropdown")
+    const [english, french, esperanto] = dropdown.findAll(".dropdown-item")
+    expect(english.get("img").attributes("src")).toMatch(/us\.svg$/)
+    expect(french.get("img").attributes("src")).toMatch(/fr\.svg$/)
+    expect(esperanto.find("img").exists()).toBe(false)
+    expect(dropdown.get("button img").attributes("src")).toMatch(/fr\.svg$/)
+  })
+
   it("saves and applies the language picked in the dropdown", async () => {
     const { wrapper, settings, localSettings, store } = await renderLangPrefs(
       "fr-FR"

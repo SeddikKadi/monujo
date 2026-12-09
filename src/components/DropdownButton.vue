@@ -21,6 +21,13 @@
         :aria-expanded="isDropdownOpen"
         @click.stop="toggleDropdown"
       >
+        <span
+          v-if="selectedOption?.image || selectedOption?.icon"
+          class="option-icon"
+        >
+          <img v-if="selectedOption.image" :src="selectedOption.image" alt="" />
+          <fa-icon v-else :icon="selectedOption.icon" />
+        </span>
         <span class="custom-card-related label-text">
           {{ displayLabel }}
         </span>
@@ -38,6 +45,10 @@
           class="dropdown-item"
           @click.prevent="onSelect(option)"
         >
+          <span v-if="hasIcons" class="option-icon">
+            <img v-if="option.image" :src="option.image" alt="" />
+            <fa-icon v-else-if="option.icon" :icon="option.icon" />
+          </span>
           {{ option.label }}
         </a>
       </div>
@@ -52,6 +63,11 @@
   type DropdownOption = {
     value: string
     label: string
+    // Optional picture on the left of the label: the name of an icon of
+    // the app's icon library, or the URL of an image for what the library
+    // lacks (a flag). The image wins when both are given.
+    icon?: string
+    image?: string
   }
 
   @Options({
@@ -92,6 +108,13 @@
       },
       displayLabel(): string {
         return this.selectedOption?.label || this.label
+      },
+      // As soon as one option has a picture, every row keeps its place so
+      // that the labels stay aligned.
+      hasIcons(this: any): boolean {
+        return this.normalizedOptions.some(
+          (option: DropdownOption) => option.image || option.icon
+        )
       },
       buttonStyle(): Record<string, string> {
         return this.customWidth ? { width: this.customWidth } : {}
@@ -160,8 +183,30 @@
       color: inherit;
     }
 
+    .option-icon {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.5rem;
+      color: inherit;
+
+      img {
+        display: block;
+        max-width: 100%;
+        height: 1rem;
+        object-fit: contain;
+        border-radius: 2px;
+      }
+    }
+
+    .dropdown-item .option-icon {
+      margin-right: 0.75rem;
+    }
+
     .dropdown-item {
       display: flex;
+      align-items: center;
       text-align: left;
       justify-content: flex-start;
       font-size: 0.9rem;

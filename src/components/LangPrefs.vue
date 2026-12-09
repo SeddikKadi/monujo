@@ -29,6 +29,17 @@
 <script lang="ts">
   import { Options, Vue } from "vue-class-component"
   import DropdownButton from "@/components/DropdownButton.vue"
+  import flagFr from "@/assets/flags/fr.svg"
+  import flagUs from "@/assets/flags/us.svg"
+
+  // Flags by region of the language identifier ("fr-FR" is "FR"). A
+  // language whose region has no flag here is listed without one.
+  const FLAGS: Record<string, string> = { FR: flagFr, US: flagUs }
+
+  function flagOf(language: string): string | undefined {
+    const region = language.split(/[-_]/)[1]
+    return region ? FLAGS[region.toUpperCase()] : undefined
+  }
 
   @Options({
     name: "LangPrefs",
@@ -51,9 +62,13 @@
       this.userLanguage = this.userLanguage || this.$language.current
     },
     computed: {
-      languageOptions(): { value: string; label: string }[] {
+      languageOptions(): { value: string; label: string; image?: string }[] {
         return Object.entries(this.$language.available).map(
-          ([value, label]) => ({ value, label: label as string })
+          ([value, label]) => ({
+            value,
+            label: label as string,
+            image: flagOf(value),
+          })
         )
       },
     },
